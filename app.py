@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 
-st.set_page_config(page_title="QQQ · GOOGL 장기추세선", layout="centered")
+st.set_page_config(page_title="장기추세선", layout="centered")
 
 # 모바일 터치 스크롤 안정화 및 반응형 표 스타일
 st.markdown(
@@ -99,20 +99,13 @@ div[data-testid="stPlotlyChart"] .plotly .draglayer {
 )
 
 STOCKS = {
-    "QQQ": {
-        "ticker": "QQQ",
-        "title": "QQQ 장기추세선",
-        "name": "QQQ",
-        "start": "2008-01-01",
-        "start_label": "2008년 1월",
-    },
-    "구글 (GOOGL)": {
-        "ticker": "GOOGL",
-        "title": "구글 (GOOGL) 장기추세선",
-        "name": "GOOGL",
-        "start": "2008-01-01",
-        "start_label": "2008년 1월",
-    },
+    "QQQ": {"ticker": "QQQ", "title": "QQQ 장기추세선", "name": "QQQ", "start": "2008-01-01"},
+    "구글": {"ticker": "GOOGL", "title": "구글 (GOOGL) 장기추세선", "name": "GOOGL", "start": "2008-01-01"},
+    "테슬라": {"ticker": "TSLA", "title": "테슬라 (TSLA) 장기추세선", "name": "TSLA", "start": "2008-01-01"},
+    "메타": {"ticker": "META", "title": "메타 (META) 장기추세선", "name": "META", "start": "2008-01-01"},
+    "마이크로소프트": {"ticker": "MSFT", "title": "마이크로소프트 (MSFT) 장기추세선", "name": "MSFT", "start": "2008-01-01"},
+    "아마존": {"ticker": "AMZN", "title": "아마존 (AMZN) 장기추세선", "name": "AMZN", "start": "2008-01-01"},
+    "애플": {"ticker": "AAPL", "title": "애플 (AAPL) 장기추세선", "name": "AAPL", "start": "2008-01-01"},
 }
 
 @st.cache_data(ttl=3600 * 6)
@@ -150,9 +143,10 @@ df['Upper_2'] = np.exp(df['Trend_Log'] + 2 * std_dev)
 df['Lower_2'] = np.exp(df['Trend_Log'] - 2 * std_dev)
 df['Disparity'] = ((df['Close'] - df['Trend']) / df['Trend']) * 100
 
+first_date = df['Date'].iloc[0]
 latest = df.iloc[-1]
 st.title(cfg["title"])
-st.caption(f"{cfg['start_label']}부터 {latest['Date'].strftime('%Y년 %m월 %d일')}까지")
+st.caption(f"{first_date.year}년 {first_date.month}월부터 {latest['Date'].strftime('%Y년 %m월 %d일')}까지")
 st.subheader(f"최근 ${latest['Close']:.2f}, 추세선 ${latest['Trend']:.0f} 대비 {latest['Disparity']:+.1f}%")
 
 # 차트 기간 선택 버튼
@@ -209,11 +203,11 @@ y_max = max(plot_df['Close'].max(), plot_df['Upper_2'].max())
 y_pad_low = y_min * 0.90
 y_pad_high = y_max * 1.10
 
-all_candidate_ticks = [2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 80, 100, 125, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 1600, 3200]
+all_candidate_ticks = [0.5, 1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 80, 100, 125, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 1600, 2000, 3200]
 if years is None or years >= 10:
-    candidate_ticks = [2, 5, 10, 25, 50, 100, 200, 400, 800, 1600, 3200]
+    candidate_ticks = [0.5, 1, 2, 5, 10, 25, 50, 100, 200, 400, 800, 1600, 3200]
 elif years >= 3:
-    candidate_ticks = [5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 3200]
+    candidate_ticks = [1, 2, 5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 3200]
 else:
     candidate_ticks = all_candidate_ticks
 
@@ -231,7 +225,7 @@ def pick_ticks(candidates):
 tick_vals = pick_ticks(candidate_ticks)
 if len(tick_vals) < 3:
     tick_vals = pick_ticks(all_candidate_ticks)
-tick_text = [str(t) for t in tick_vals]
+tick_text = [f"{t:g}" for t in tick_vals]
 
 # X축 끝단에 소폭 여백을 두고, 오른쪽 숫자 라벨이 잘리지 않도록 paper 좌표와 우측 여백 확보
 x_start = plot_df['Date'].iloc[0]
