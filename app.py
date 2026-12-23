@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 import plotly.graph_objects as go
 
-st.set_page_config(page_title="QQQ 장기추세선", layout="centered")
+st.set_page_config(page_title="QQQ · GOOGL 장기추세선", layout="centered")
 
 # 모바일 터치 스크롤 안정화 및 반응형 표 스타일
 st.markdown(
@@ -98,16 +98,42 @@ div[data-testid="stPlotlyChart"] .plotly .draglayer {
     unsafe_allow_html=True,
 )
 
+STOCKS = {
+    "QQQ": {
+        "ticker": "QQQ",
+        "title": "QQQ 장기추세선",
+        "name": "QQQ",
+        "start": "2008-01-01",
+        "start_label": "2008년 1월",
+    },
+    "구글 (GOOGL)": {
+        "ticker": "GOOGL",
+        "title": "구글 (GOOGL) 장기추세선",
+        "name": "GOOGL",
+        "start": "2008-01-01",
+        "start_label": "2008년 1월",
+    },
+}
+
 @st.cache_data(ttl=3600 * 6)
-def load_data():
-    df = yf.download("QQQ", start="2008-01-01", progress=False)
+def load_data(ticker: str, start: str):
+    df = yf.download(ticker, start=start, progress=False)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df[['Close']].dropna().reset_index()
     df['Date'] = pd.to_datetime(df['Date'])
     return df
 
-df = load_data()
+selected_stock = st.segmented_control(
+    "종목 선택",
+    list(STOCKS.keys()),
+    default="QQQ",
+    label_visibility="collapsed",
+    key="stock_select",
+) or "QQQ"
+cfg = STOCKS[selected_stock]
+
+df = load_data(cfg["ticker"], cfg["start"])
 
 # 로그 선형 회귀 및 표준편차 밴드 계산
 df['Days'] = (df['Date'] - df['Date'].min()).dt.days
@@ -125,8 +151,8 @@ df['Lower_2'] = np.exp(df['Trend_Log'] - 2 * std_dev)
 df['Disparity'] = ((df['Close'] - df['Trend']) / df['Trend']) * 100
 
 latest = df.iloc[-1]
-st.title("QQQ 장기추세선")
-st.caption(f"2008년 1월부터 {latest['Date'].strftime('%Y년 %m월 %d일')}까지")
+st.title(cfg["title"])
+st.caption(f"{cfg['start_label']}부터 {latest['Date'].strftime('%Y년 %m월 %d일')}까지")
 st.subheader(f"최근 ${latest['Close']:.2f}, 추세선 ${latest['Trend']:.0f} 대비 {latest['Disparity']:+.1f}%")
 
 # 차트 기간 선택 버튼
@@ -135,6 +161,7 @@ range_option = st.segmented_control(
     ["전체", "10년", "5년", "3년", "1년"],
     default="전체",
     label_visibility="collapsed",
+    key="chart_range",
 ) or "전체"
 
 range_years_map = {
@@ -172,26 +199,38 @@ fig.add_trace(go.Scatter(
     x=plot_df['Date'], y=plot_df['Close'],
     customdata=plot_df['Disparity'],
     line=dict(color='#1E88E5', width=2),
-    name='QQQ 종가',
+    name=f"{cfg['name']} 종가",
     hovertemplate='$%{y:,.2f} (%{customdata:+.1f}%)<extra></extra>',
 ))
 
-# 선택 구간에 맞춘 로그 스케일 Y축 범위 및 눈금 계산
+# 선택 구간 및 종목 가격대에 맞춘 로그 스케일 Y축 범위 및 눈금 계산
 y_min = min(plot_df['Close'].min(), plot_df['Lower_2'].min())
 y_max = max(plot_df['Close'].max(), plot_df['Upper_2'].max())
 y_pad_low = y_min * 0.90
 y_pad_high = y_max * 1.10
 
+all_candidate_ticks = [2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 80, 100, 125, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 1600, 3200]
 if years is None or years >= 10:
-    candidate_ticks = [25, 50, 100, 200, 400, 800, 1600]
+    candidate_ticks = [2, 5, 10, 25, 50, 100, 200, 400, 800, 1600, 3200]
 elif years >= 3:
-    candidate_ticks = [100, 150, 200, 300, 400, 600, 800, 1200, 1600]
+    candidate_ticks = [5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 3200]
 else:
-    candidate_ticks = [200, 250, 300, 400, 500, 600, 800, 1000, 1200, 1500]
+    candidate_ticks = all_candidate_ticks
 
-tick_vals = [t for t in candidate_ticks if y_pad_low <= t <= y_pad_high]
+log_span = max(np.log10(y_pad_high) - np.log10(y_pad_low), 1e-6)
+min_tick_gap = log_span * 0.11
+
+def pick_ticks(candidates):
+    selected = []
+    for t in candidates:
+        if y_pad_low <= t <= y_pad_high:
+            if not selected or (np.log10(t) - np.log10(selected[-1])) >= min_tick_gap:
+                selected.append(t)
+    return selected
+
+tick_vals = pick_ticks(candidate_ticks)
 if len(tick_vals) < 3:
-    tick_vals = [t for t in [25, 50, 100, 150, 200, 300, 400, 500, 600, 800, 1000, 1200, 1600] if y_pad_low <= t <= y_pad_high]
+    tick_vals = pick_ticks(all_candidate_ticks)
 tick_text = [str(t) for t in tick_vals]
 
 # X축 끝단에 소폭 여백을 두고, 오른쪽 숫자 라벨이 잘리지 않도록 paper 좌표와 우측 여백 확보
