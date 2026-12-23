@@ -106,6 +106,7 @@ STOCKS = {
     "마이크로소프트": {"ticker": "MSFT", "title": "마이크로소프트 (MSFT) 장기추세선", "name": "MSFT", "start": "2008-01-01"},
     "아마존": {"ticker": "AMZN", "title": "아마존 (AMZN) 장기추세선", "name": "AMZN", "start": "2008-01-01"},
     "애플": {"ticker": "AAPL", "title": "애플 (AAPL) 장기추세선", "name": "AAPL", "start": "2008-01-01"},
+    "엔비디아": {"ticker": "NVDA", "title": "엔비디아 (NVDA) 장기추세선", "name": "NVDA", "start": "2008-01-01"},
 }
 
 @st.cache_data(ttl=3600 * 6)
@@ -203,11 +204,11 @@ y_max = max(plot_df['Close'].max(), plot_df['Upper_2'].max())
 y_pad_low = y_min * 0.90
 y_pad_high = y_max * 1.10
 
-all_candidate_ticks = [0.5, 1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 80, 100, 125, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 1600, 2000, 3200]
+all_candidate_ticks = [0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 75, 80, 100, 125, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 1600, 2000, 3200]
 if years is None or years >= 10:
-    candidate_ticks = [0.5, 1, 2, 5, 10, 25, 50, 100, 200, 400, 800, 1600, 3200]
+    candidate_ticks = [0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100, 200, 400, 800, 1600, 3200]
 elif years >= 3:
-    candidate_ticks = [1, 2, 5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 3200]
+    candidate_ticks = [0.25, 0.5, 1, 2, 5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 3200]
 else:
     candidate_ticks = all_candidate_ticks
 
