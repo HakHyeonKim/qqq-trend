@@ -6,6 +6,98 @@ import plotly.graph_objects as go
 
 st.set_page_config(page_title="QQQ 장기추세선", layout="centered")
 
+# 모바일 터치 스크롤 안정화 및 반응형 표 스타일
+st.markdown(
+    """
+<style>
+div[data-testid="stPlotlyChart"] .js-plotly-plot,
+div[data-testid="stPlotlyChart"] .plotly .draglayer {
+    touch-action: pan-y !important;
+}
+.mobile-table-wrap {
+    width: 100%;
+    max-height: 420px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-radius: 8px;
+    -webkit-overflow-scrolling: touch;
+}
+.mobile-table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+}
+.mobile-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background-color: var(--secondary-background-color, #f0f2f6);
+    color: var(--text-color, #111111);
+    font-weight: 600;
+    padding: 9px 6px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.3);
+    white-space: nowrap;
+}
+.mobile-table tbody td {
+    padding: 8px 6px;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.14);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.mobile-table tbody tr:last-child td {
+    border-bottom: none;
+}
+.mobile-table th:nth-child(1),
+.mobile-table td:nth-child(1) {
+    width: 32%;
+    text-align: left;
+    padding-left: 10px;
+}
+.mobile-table th:nth-child(2),
+.mobile-table td:nth-child(2) {
+    width: 23%;
+    text-align: right;
+}
+.mobile-table th:nth-child(3),
+.mobile-table td:nth-child(3) {
+    width: 23%;
+    text-align: right;
+}
+.mobile-table th:nth-child(4),
+.mobile-table td:nth-child(4) {
+    width: 22%;
+    text-align: right;
+    padding-right: 10px;
+}
+@media (max-width: 480px) {
+    .mobile-table {
+        font-size: 12.5px;
+    }
+    .mobile-table thead th,
+    .mobile-table tbody td {
+        padding-left: 4px;
+        padding-right: 4px;
+    }
+    .mobile-table th:nth-child(1),
+    .mobile-table td:nth-child(1) {
+        padding-left: 8px;
+    }
+    .mobile-table th:nth-child(4),
+    .mobile-table td:nth-child(4) {
+        padding-right: 8px;
+    }
+}
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
 @st.cache_data(ttl=3600 * 6)
 def load_data():
     df = yf.download("QQQ", start="2008-01-01", progress=False)
@@ -37,45 +129,130 @@ st.title("QQQ 장기추세선")
 st.caption(f"2008년 1월부터 {latest['Date'].strftime('%Y년 %m월 %d일')}까지")
 st.subheader(f"최근 ${latest['Close']:.2f}, 추세선 ${latest['Trend']:.0f} 대비 {latest['Disparity']:+.1f}%")
 
+# 차트 기간 선택 버튼
+range_option = st.segmented_control(
+    "차트 기간 선택",
+    ["전체", "10년", "5년", "3년", "1년"],
+    default="전체",
+    label_visibility="collapsed",
+) or "전체"
+
+range_years_map = {
+    "전체": None,
+    "10년": 10,
+    "5년": 5,
+    "3년": 3,
+    "1년": 1,
+}
+years = range_years_map[range_option]
+if years is None:
+    plot_df = df
+else:
+    cutoff_date = latest['Date'] - pd.DateOffset(years=years)
+    plot_df = df[df['Date'] >= cutoff_date]
+
 # 로그 스케일 차트 생성
 fig = go.Figure()
 
-fig.add_trace(go.Scatter(x=df['Date'], y=df['Upper_2'], line=dict(width=0), showlegend=False, hoverinfo='skip'))
-fig.add_trace(go.Scatter(x=df['Date'], y=df['Lower_2'], fill='tonexty', fillcolor='rgba(255, 165, 0, 0.12)',
+fig.add_trace(go.Scatter(x=plot_df['Date'], y=plot_df['Upper_2'], line=dict(width=0), showlegend=False, hoverinfo='skip'))
+fig.add_trace(go.Scatter(x=plot_df['Date'], y=plot_df['Lower_2'], fill='tonexty', fillcolor='rgba(255, 165, 0, 0.12)',
                          line=dict(width=0), name='±2σ', hoverinfo='skip'))
 
-fig.add_trace(go.Scatter(x=df['Date'], y=df['Upper_1'], line=dict(width=0), showlegend=False, hoverinfo='skip'))
-fig.add_trace(go.Scatter(x=df['Date'], y=df['Lower_1'], fill='tonexty', fillcolor='rgba(255, 165, 0, 0.25)',
+fig.add_trace(go.Scatter(x=plot_df['Date'], y=plot_df['Upper_1'], line=dict(width=0), showlegend=False, hoverinfo='skip'))
+fig.add_trace(go.Scatter(x=plot_df['Date'], y=plot_df['Lower_1'], fill='tonexty', fillcolor='rgba(255, 165, 0, 0.25)',
                          line=dict(width=0), name='±1σ', hoverinfo='skip'))
 
-fig.add_trace(go.Scatter(x=df['Date'], y=df['Trend'], line=dict(color='#FF6B00', width=2), name='추세선'))
-fig.add_trace(go.Scatter(x=df['Date'], y=df['Close'], line=dict(color='#1E88E5', width=2), name='QQQ 종가'))
+fig.add_trace(go.Scatter(
+    x=plot_df['Date'], y=plot_df['Trend'],
+    line=dict(color='#FF6B00', width=2),
+    name='추세선',
+    hovertemplate='$%{y:,.2f}<extra></extra>',
+))
+fig.add_trace(go.Scatter(
+    x=plot_df['Date'], y=plot_df['Close'],
+    customdata=plot_df['Disparity'],
+    line=dict(color='#1E88E5', width=2),
+    name='QQQ 종가',
+    hovertemplate='$%{y:,.2f} (%{customdata:+.1f}%)<extra></extra>',
+))
 
-# 차트 오른쪽 끝 현재 시점 추세선/밴드 숫자 라벨 표시
+# 선택 구간에 맞춘 로그 스케일 Y축 범위 및 눈금 계산
+y_min = min(plot_df['Close'].min(), plot_df['Lower_2'].min())
+y_max = max(plot_df['Close'].max(), plot_df['Upper_2'].max())
+y_pad_low = y_min * 0.90
+y_pad_high = y_max * 1.10
+
+if years is None or years >= 10:
+    candidate_ticks = [25, 50, 100, 200, 400, 800, 1600]
+elif years >= 3:
+    candidate_ticks = [100, 150, 200, 300, 400, 600, 800, 1200, 1600]
+else:
+    candidate_ticks = [200, 250, 300, 400, 500, 600, 800, 1000, 1200, 1500]
+
+tick_vals = [t for t in candidate_ticks if y_pad_low <= t <= y_pad_high]
+if len(tick_vals) < 3:
+    tick_vals = [t for t in [25, 50, 100, 150, 200, 300, 400, 500, 600, 800, 1000, 1200, 1600] if y_pad_low <= t <= y_pad_high]
+tick_text = [str(t) for t in tick_vals]
+
+# X축 끝단에 소폭 여백을 두고, 오른쪽 숫자 라벨이 잘리지 않도록 paper 좌표와 우측 여백 확보
+x_start = plot_df['Date'].iloc[0]
+x_end = plot_df['Date'].iloc[-1]
+span_days = max((x_end - x_start).days, 1)
+x_pad = pd.Timedelta(days=max(2, int(span_days * 0.015)))
+
 right_labels = [
     (latest['Upper_2'], f"{latest['Upper_2']:.0f}", "#888888", False),
     (latest['Upper_1'], f"{latest['Upper_1']:.0f}", "#888888", False),
-    (latest['Trend'],   f"<b>{latest['Trend']:.0f}</b>", "#111111", True),
+    (latest['Trend'],   f"<b>{latest['Trend']:.0f}</b>", "#FF6B00", True),
     (latest['Lower_1'], f"{latest['Lower_1']:.0f}", "#888888", False),
     (latest['Lower_2'], f"{latest['Lower_2']:.0f}", "#888888", False),
 ]
+max_label_len = max(len(f"{val:.0f}") for val, _, _, _ in right_labels)
+right_margin = max(50, max_label_len * 10 + 18)
+
 for y_val, text, color, is_bold in right_labels:
     fig.add_annotation(
-        x=latest['Date'], y=np.log10(y_val),
-        text=text, showarrow=False, xanchor="left", xshift=6,
-        font=dict(size=12 if is_bold else 11, color=color)
+        x=1.01, xref="paper",
+        y=np.log10(y_val), yref="y",
+        text=text, showarrow=False,
+        xanchor="left", yanchor="middle",
+        font=dict(size=12 if is_bold else 11, color=color),
+        cliponaxis=False,
     )
 
-fig.update_yaxes(type="log", tickvals=[25, 50, 100, 200, 400, 800], ticktext=["25", "50", "100", "200", "400", "800"])
-fig.update_layout(
-    margin=dict(l=10, r=45, t=30, b=10),
-    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-    hovermode="x unified"
+fig.update_xaxes(
+    fixedrange=True,
+    range=[x_start, x_end + x_pad],
+    hoverformat="%Y-%m-%d",
 )
-st.plotly_chart(fig, width="stretch")
+fig.update_yaxes(
+    type="log",
+    fixedrange=True,
+    range=[np.log10(y_pad_low), np.log10(y_pad_high)],
+    tickvals=tick_vals,
+    ticktext=tick_text,
+)
+fig.update_layout(
+    height=360,
+    dragmode=False,
+    margin=dict(l=8, r=right_margin, t=34, b=8),
+    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+    hovermode="x unified",
+    hoverlabel=dict(font_size=12),
+)
+st.plotly_chart(
+    fig,
+    width="stretch",
+    config={
+        "displayModeBar": False,
+        "scrollZoom": False,
+        "doubleClick": False,
+        "responsive": True,
+    },
+)
 st.caption("USD, 로그 스케일. 오른쪽 숫자는 현재 시점의 추세선과 밴드 값입니다.")
 
-# 연도별 / 분기별 / 월별 / 일별 괴리율 표
+# 연도별 / 분기별 / 월별 / 일별 괴리율 표 (모바일 가로 스크롤 없는 고정 헤더 테이블)
 st.markdown("### 기간별 가격 및 추세선 괴리율")
 period_option = st.radio("조회 기준 선택", ["연도별", "분기별", "월별", "일별"], horizontal=True)
 
@@ -90,22 +267,27 @@ elif period_option == "월별":
     resampled = df_period.resample('ME').last().sort_index(ascending=False)
     period_labels = resampled.index.strftime('%Y년 %m월')
 else:
-    resampled = df_period.sort_index(ascending=False)
-    period_labels = resampled.index.strftime('%Y년 %m월 %d일')
+    resampled = df_period.sort_index(ascending=False).head(250)
+    period_labels = resampled.index.strftime('%Y.%m.%d')
 
-table_df = resampled[['Close', 'Trend', 'Disparity']].copy()
-table_df.insert(0, '기간', period_labels)
-table_df.columns = ['기간', 'QQQ 종가 ($)', '추세선 가격 ($)', '괴리율 (%)']
-
-st.dataframe(
-    table_df.style.format({
-        'QQQ 종가 ($)': '${:,.2f}',
-        '추세선 가격 ($)': '${:,.2f}',
-        '괴리율 (%)': '{:+.2f}%'
-    }),
-    width="stretch",
-    hide_index=True,
-    column_config={
-        '기간': st.column_config.TextColumn('기간', width='medium')
-    }
+rows_html = "".join(
+    f"<tr><td>{label}</td><td>&#36;{close:,.1f}</td><td>&#36;{trend:,.1f}</td><td>{disp:+.1f}%</td></tr>"
+    for label, close, trend, disp in zip(
+        period_labels,
+        resampled['Close'],
+        resampled['Trend'],
+        resampled['Disparity'],
+    )
 )
+table_html = (
+    '<div class="mobile-table-wrap">'
+    '<table class="mobile-table">'
+    '<thead><tr><th>기간</th><th>종가</th><th>추세선</th><th>괴리율</th></tr></thead>'
+    f'<tbody>{rows_html}</tbody>'
+    '</table>'
+    '</div>'
+)
+st.markdown(table_html, unsafe_allow_html=True)
+
+if period_option == "일별":
+    st.caption("일별 데이터는 모바일 화면 속도를 위해 최근 250거래일(약 1년)을 표시합니다.")
