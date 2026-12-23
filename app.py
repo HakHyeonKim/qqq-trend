@@ -166,7 +166,7 @@ def load_all_price_data(tickers: tuple[str, ...], start: str):
 
 
 @st.cache_resource
-def _get_pe_cache():
+def _get_pe_cache_v2():
     """PE 조회 결과 캐시 (성공 6시간, 실패/누락 60초 유지해 '미제공' 고착 방지)."""
     return {}
 
@@ -270,13 +270,12 @@ def _fetch_stock_pe_uncached(ticker: str, last_close: float | None):
 
 def load_stock_fundamentals(ticker: str, last_close: float | None = None):
     """성공 결과는 6시간 캐싱하고, 실패/누락은 60초 후 자동 재시도."""
-    cache = _get_pe_cache()
+    cache = _get_pe_cache_v2()
     now = time.time()
     cached = cache.get(ticker)
-    if cached is not None:
-        trailing_pe, forward_pe, fetched_at, ttl, last_err = cached
-        if now - fetched_at < ttl:
-            return trailing_pe, forward_pe, last_err
+    if isinstance(cached, dict):
+        if now - cached.get("fetched_at", 0) < cached.get("ttl", 0):
+            return cached.get("trailing_pe"), cached.get("forward_pe"), cached.get("last_err")
 
     trailing_pe, forward_pe, is_etf, last_err = _fetch_stock_pe_uncached(ticker, last_close)
     is_complete = (
@@ -284,7 +283,13 @@ def load_stock_fundamentals(ticker: str, last_close: float | None = None):
         or (is_etf and trailing_pe is not None)
     )
     ttl = 3600 * 6 if is_complete else 60
-    cache[ticker] = (trailing_pe, forward_pe, now, ttl, last_err)
+    cache[ticker] = {
+        "trailing_pe": trailing_pe,
+        "forward_pe": forward_pe,
+        "fetched_at": now,
+        "ttl": ttl,
+        "last_err": last_err,
+    }
     return trailing_pe, forward_pe, last_err
 
 
@@ -490,7 +495,7 @@ with tab_summary:
     missing_equity_pe = [r["ticker"] for r in summary_records if r["ticker"] != "QQQ" and r["forward_pe"] is None]
     if missing_equity_pe:
         if st.button("🔄 PER 정보 다시 불러오기", key="retry_pe_btn"):
-            _get_pe_cache().clear()
+            _get_pe_cache_v2().clear()
             st.rerun()
         if pe_errors:
             sample_ticker = next(iter(pe_errors))
