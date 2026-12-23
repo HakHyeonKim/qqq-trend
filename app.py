@@ -184,20 +184,23 @@ def _clean_positive_float(val):
 
 
 def _fetch_stock_pe_uncached(ticker: str, last_close: float | None):
-    """yfinance info → EPS 환산 → earnings_estimate/funds_data 순으로 후행/선행 PER 조회."""
+    """yfinance info → EPS 환산 → funds_data / quarterly_income_stmt / earnings_estimate 순으로 PER 조회."""
     t = yf.Ticker(ticker)
     info = {}
+    last_err = None
     for attempt in range(2):
         try:
             info = t.info or {}
             if info:
                 break
-        except Exception:
+        except Exception as e:
+            last_err = f"info: {type(e).__name__}: {e}"
             info = {}
         if attempt == 0:
             time.sleep(0.3)
 
     quote_type = str(info.get("quoteType", "")).upper()
+    is_etf = quote_type == "ETF" or ticker == "QQQ"
     price = (
         _clean_positive_float(info.get("currentPrice"))
         or _clean_positive_float(info.get("regularMarketPrice"))
@@ -226,8 +229,7 @@ def _fetch_stock_pe_uncached(ticker: str, last_close: float | None):
         if forward_eps is not None:
             forward_pe = _clean_positive_float(price / forward_eps)
 
-    # 3) 추가 fallback: ETF(funds_data) / 개별주(earnings_estimate +1y)
-    is_etf = quote_type == "ETF" or ticker == "QQQ"
+    # 3) 추가 fallback: ETF(funds_data) / 개별주(quarterly_income_stmt TTM EPS, earnings_estimate +1y)
     if trailing_pe is None and is_etf:
         try:
             eh = getattr(t.funds_data, "equity_holdings", None)
@@ -235,8 +237,23 @@ def _fetch_stock_pe_uncached(ticker: str, last_close: float | None):
                 ep_ratio = _clean_positive_float(eh.loc["Price/Earnings", ticker])
                 if ep_ratio is not None:
                     trailing_pe = _clean_positive_float(1.0 / ep_ratio)
-        except Exception:
-            pass
+        except Exception as e:
+            last_err = last_err or f"funds_data: {type(e).__name__}: {e}"
+
+    if trailing_pe is None and not is_etf and price is not None:
+        try:
+            q_inc = t.quarterly_income_stmt
+            if q_inc is not None and not q_inc.empty:
+                for row_name in ("Diluted EPS", "Basic EPS"):
+                    if row_name in q_inc.index:
+                        eps_q = pd.to_numeric(q_inc.loc[row_name], errors="coerce").dropna().iloc[:4]
+                        if len(eps_q) == 4:
+                            ttm_eps = _clean_positive_float(eps_q.sum())
+                            if ttm_eps is not None:
+                                trailing_pe = _clean_positive_float(price / ttm_eps)
+                                break
+        except Exception as e:
+            last_err = last_err or f"income_stmt: {type(e).__name__}: {e}"
 
     if forward_pe is None and not is_etf and price is not None:
         try:
@@ -245,10 +262,10 @@ def _fetch_stock_pe_uncached(ticker: str, last_close: float | None):
                 eps_1y = _clean_positive_float(ee.loc["+1y", "avg"])
                 if eps_1y is not None:
                     forward_pe = _clean_positive_float(price / eps_1y)
-        except Exception:
-            pass
+        except Exception as e:
+            last_err = last_err or f"earnings_estimate: {type(e).__name__}: {e}"
 
-    return trailing_pe, forward_pe, is_etf
+    return trailing_pe, forward_pe, is_etf, last_err
 
 
 def load_stock_fundamentals(ticker: str, last_close: float | None = None):
@@ -257,18 +274,18 @@ def load_stock_fundamentals(ticker: str, last_close: float | None = None):
     now = time.time()
     cached = cache.get(ticker)
     if cached is not None:
-        trailing_pe, forward_pe, fetched_at, ttl = cached
+        trailing_pe, forward_pe, fetched_at, ttl, last_err = cached
         if now - fetched_at < ttl:
-            return trailing_pe, forward_pe
+            return trailing_pe, forward_pe, last_err
 
-    trailing_pe, forward_pe, is_etf = _fetch_stock_pe_uncached(ticker, last_close)
+    trailing_pe, forward_pe, is_etf, last_err = _fetch_stock_pe_uncached(ticker, last_close)
     is_complete = (
         (trailing_pe is not None and forward_pe is not None)
         or (is_etf and trailing_pe is not None)
     )
     ttl = 3600 * 6 if is_complete else 60
-    cache[ticker] = (trailing_pe, forward_pe, now, ttl)
-    return trailing_pe, forward_pe
+    cache[ticker] = (trailing_pe, forward_pe, now, ttl, last_err)
+    return trailing_pe, forward_pe, last_err
 
 
 def format_pe(val):
@@ -368,6 +385,7 @@ tnx_series = price_map.get(TNX_TICKER, pd.Series(dtype=float))
 
 stock_dfs = {}
 fundamentals_map = {}
+pe_errors = {}
 summary_records = []
 
 for order_idx, (label, cfg) in enumerate(STOCKS.items()):
@@ -379,8 +397,10 @@ for order_idx, (label, cfg) in enumerate(STOCKS.items()):
     stock_dfs[label] = sdf
 
     last = sdf.iloc[-1]
-    trailing_pe, forward_pe = load_stock_fundamentals(ticker, float(last["Close"]))
+    trailing_pe, forward_pe, pe_err = load_stock_fundamentals(ticker, float(last["Close"]))
     fundamentals_map[ticker] = (trailing_pe, forward_pe)
+    if pe_err and (trailing_pe is None or (ticker != "QQQ" and forward_pe is None)):
+        pe_errors[ticker] = pe_err
     summary_records.append({
         "order": order_idx,
         "label": label,
@@ -466,6 +486,15 @@ with tab_summary:
     )
     st.markdown(summary_table_html, unsafe_allow_html=True)
     st.caption("전체괴리/당시괴리는 현재 시점에서 동일한 누적 데이터를 쓰므로 값이 같으며, 과거 구간 차이는 상세 탭에서 확인할 수 있습니다. (ETF인 QQQ 선행PER은 Yahoo Finance 미제공)")
+
+    missing_equity_pe = [r["ticker"] for r in summary_records if r["ticker"] != "QQQ" and r["forward_pe"] is None]
+    if missing_equity_pe:
+        if st.button("🔄 PER 정보 다시 불러오기", key="retry_pe_btn"):
+            _get_pe_cache().clear()
+            st.rerun()
+        if pe_errors:
+            sample_ticker = next(iter(pe_errors))
+            st.caption(f"일부 PER 조회가 일시적으로 제한되었습니다 ({sample_ticker}: {pe_errors[sample_ticker][:120]})")
 
     # 전체괴리(%) 가로 막대 차트 (표와 동일한 순서로 위->아래 배치)
     st.markdown("### 종목별 전체괴리 비교 (%)")
@@ -613,7 +642,7 @@ with tab_detail:
     fig.add_trace(
         go.Scatter(
             x=plot_df["Date"], y=plot_df["PIT_Trend"],
-            line=dict(color="#8E24AA", width=1.8, dash="dash"),
+            line=dict(color="#E53935", width=2.4),
             name="당시 추세",
             customdata=plot_df["PIT_Disparity"],
             hovertemplate="$%{y:,.2f} (%{customdata:+.1f}%)<extra></extra>",
@@ -723,7 +752,7 @@ with tab_detail:
             "responsive": True,
         },
     )
-    st.caption("상단: USD 로그 스케일 (주황 실선=전체 추세, 보라 점선=당시 시점 추세, 초기 504거래일 제외) · 하단: 미국 10년물 국채금리(%)")
+    st.caption("상단: USD 로그 스케일 (주황 실선=전체 추세, 빨간 실선=당시 시점 추세, 초기 504거래일 제외) · 하단: 미국 10년물 국채금리(%)")
 
     # 모바일 한 화면 5열 기간별 괴리율 표
     st.markdown("### 기간별 가격 및 추세선 괴리율")
