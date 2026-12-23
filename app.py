@@ -217,7 +217,6 @@ for y_val, text, color, is_bold in right_labels:
         text=text, showarrow=False,
         xanchor="left", yanchor="middle",
         font=dict(size=12 if is_bold else 11, color=color),
-        cliponaxis=False,
     )
 
 fig.update_xaxes(
